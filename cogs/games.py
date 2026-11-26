@@ -352,17 +352,59 @@ def compare(guess: dict, answer: dict) -> dict:
 
 
 def guess_line(guess: dict, answer: dict) -> str:
+    """Two lines: exact-match categories (✅/❌), then numeric ones (closeness square + arrow)."""
     h = compare(guess, answer)
     rank = f"#{guess['rank']}" if guess.get("rank") else "—"
-    parts = [
-        f"🏷️ {clip(guess.get('brand') or '?', 18)} {h['brand'][0]}",
-        f"💰 {fmt_price(guess.get('msrp_usd'))} {h['price'][0]}{h['price'][1]}",
-        f"⭐ {fmt_score(guess.get('score'))} {h['score'][0]}{h['score'][1]}",
-        f"📊 {rank} {h['rank'][0]}{h['rank'][1]}",
-    ]
+    match = [f"🏷️ {clip(guess.get('brand') or '?', 18)} {h['brand'][0]}"]
     if "tuning" in h:
-        parts.append(f"🎚️ {h['tuning'][0]}")
-    return " · ".join(parts)
+        match.append(f"🎚️ {clip(str(guess['tuning']).title(), 18)} {h['tuning'][0]}")
+    numbers = [
+        f"💰 {fmt_price(guess.get('msrp_usd'))} {h['price'][1]}{h['price'][0]}",
+        f"⭐ {fmt_score(guess.get('score'))} {h['score'][1]}{h['score'][0]}",
+        f"📊 {rank} {h['rank'][1]}{h['rank'][0]}",
+    ]
+    return " · ".join(match) + "\n" + " · ".join(numbers)
+
+
+LEGEND = ("-# ✅❌ brand/tuning match · 🟩 very close · 🟨 close · ⬛ far · "
+          "⬆️⬇️ answer is higher/lower (📊 ⬆️ = ranked higher, smaller #)")
+
+
+def _band(value: float, edges: list[float], fmt) -> str:
+    """'lo–hi' bucket containing value, from sorted edges; open-ended at the top."""
+    lo = 0
+    for hi in edges:
+        if value < hi:
+            return f"{fmt(lo)}–{fmt(hi)}"
+        lo = hi
+    return f"{fmt(lo)}+"
+
+
+def _name_shape(answer: dict) -> str | None:
+    """Model name (brand prefix dropped) with every letter/digit masked: 'Blessing 3' → '•••••••• •'."""
+    name, brand = answer.get("name") or "", answer.get("brand") or ""
+    if brand and name.lower().startswith(brand.lower()):
+        name = name[len(brand):]
+    name = name.strip()
+    return "".join("•" if c.isalnum() else c for c in name) if name else None
+
+
+def hints(answer: dict, wrong: int) -> list[str]:
+    """Hints unlocked after `wrong` misses: one per guess from guess 2 on, vague → specific."""
+    out = []
+    reviews = answer.get("review_count")
+    if reviews:
+        out.append(f"📝 Reviewed by **{_band(reviews, [10, 20, 50], lambda v: str(int(v)))}** reviewers")
+    if answer.get("tuning"):
+        out.append(f"🎚️ Tuning style: **{str(answer['tuning']).title()}**")
+    elif answer.get("msrp_usd"):
+        out.append(f"💰 Launch price **{_band(answer['msrp_usd'], [50, 100, 200, 500, 1000], lambda v: f'${v:,.0f}')}**")
+    if answer.get("brand"):
+        out.append(f"🏷️ Brand starts with **{answer['brand'].strip()[0].upper()}**")
+    shape = _name_shape(answer)
+    if shape:
+        out.append(f"🔤 Model name: `{shape}`")
+    return out[:max(0, wrong - 1)]
 
 
 def grid(guesses: list[dict], answer: dict) -> str:
@@ -378,8 +420,11 @@ def rules_text(pool_size: int) -> str:
     return (
         f"Guess today's mystery **IEM** in **{MAX_TRIES} tries** with `/iemdle guess`.\n"
         "Each guess shows how close you are:\n"
-        "🏷️ brand · 💰 launch price · ⭐ reviewer score · 📊 IEMRanking rank\n"
-        "⬆️⬇️ the answer is higher/lower · 🟩 very close · 🟨 close · ⬛ far\n"
+        "**Match** — 🏷️ brand · 🎚️ tuning style: ✅ same · ❌ different\n"
+        "**Numbers** — 💰 launch price · ⭐ reviewer score · 📊 IEMRanking rank:\n"
+        "🟩 very close · 🟨 close · ⬛ far · ⬆️⬇️ the answer is higher/lower\n"
+        "-# 📊 ⬆️ means the answer is ranked higher (smaller # number).\n"
+        "💡 From your 2nd miss, each wrong guess unlocks a hint.\n"
         f"-# {scope} Everyone gets the same puzzle."
     )
 
@@ -405,9 +450,13 @@ def board_embed(day: date, play: dict, answer: dict, pool_size: int, stats: dict
         e.description = rules_text(pool_size)
     else:
         left = MAX_TRIES - len(guesses)
-        e.description = f"**{len(guesses)}/{MAX_TRIES}** guesses used · **{left}** left · keep going with `/iemdle guess`"
+        e.description = f"**{len(guesses)}/{MAX_TRIES}** guesses used · **{left}** left · keep going with `/iemdle guess`" \
+                        f"\n{LEGEND}"
     for i, g in enumerate(guesses, 1):
         e.add_field(name=f"{i}. {clip(g['name'], 80)}", value=guess_line(g, answer), inline=False)
+    unlocked = [] if play["finished"] else hints(answer, len(guesses))
+    if unlocked:
+        e.add_field(name="💡 Hints", value="\n".join(unlocked), inline=False)
     e.add_field(name="​", value=f"⏰ Next puzzle <t:{next_reset()}:R>", inline=False)
     return brand_footer(e, "Data from IEMRanking.com")
 
