@@ -29,11 +29,33 @@ intents = discord.Intents.default()
 # - no members: /whohas shows raw mentions instead of using the member cache
 
 
+def log_storage():
+    """Log DB size and free space/inodes where SQLite writes (diagnoses 'database or disk is full')."""
+    import shutil
+    import tempfile
+    from cogs.setups import DB_PATH
+    for suffix in ("", "-journal", "-wal"):
+        path = DB_PATH + suffix
+        if os.path.exists(path):
+            log.info("Storage: %s = %.1f MB", path, os.path.getsize(path) / 1e6)
+    for label, path in (("db dir", os.path.dirname(os.path.abspath(DB_PATH))), ("temp dir", tempfile.gettempdir())):
+        try:
+            du = shutil.disk_usage(path)
+            msg = f"Storage: {label} {path}: {du.free / 1e6:,.0f} MB free of {du.total / 1e6:,.0f} MB"
+            if hasattr(os, "statvfs"):
+                st = os.statvfs(path)
+                msg += f" · inodes {st.f_favail:,} free of {st.f_files:,}"
+            log.info(msg)
+        except OSError as exc:
+            log.warning("Storage: couldn't check %s %s: %s", label, path, exc)
+
+
 class CommunityBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix=commands.when_mentioned_or(PREFIX), intents=intents, help_command=None)
 
     async def setup_hook(self):
+        log_storage()
         await self.load_extension("cogs.setups")
         await self.load_extension("cogs.moderation")
         await self.load_extension("cogs.iemranking")
@@ -43,6 +65,21 @@ class CommunityBot(commands.Bot):
 
 
 bot = CommunityBot()
+
+
+@bot.tree.error
+async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    import sqlite3
+    cause = getattr(error, "original", error)
+    if isinstance(cause, sqlite3.OperationalError):
+        log_storage()  # log space at the moment it failed
+        msg = "⚠️ Couldn't save that right now (storage problem on the bot's host). Please try again later."
+        send = interaction.followup.send if interaction.response.is_done() else interaction.response.send_message
+        try:
+            await send(msg, ephemeral=True)
+        except discord.HTTPException:
+            pass
+    log.error("Ignoring exception in command %r", interaction.command and interaction.command.name, exc_info=error)
 
 
 # ---------- Events ----------
