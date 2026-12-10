@@ -212,8 +212,13 @@ def role_lines(guild: discord.Guild, ids: list[int]) -> str:
     return "\n".join(role_label(guild, rid) for rid in ids)
 
 
+def sorted_bonus(bonus: dict[int, int]) -> list[tuple[int, int]]:
+    """Bonus roles, fewest extra entries first (ties keep their saved order)."""
+    return sorted(bonus.items(), key=lambda kv: kv[1])
+
+
 def bonus_lines(guild: discord.Guild, bonus: dict[int, int]) -> str:
-    return "\n".join(f"{role_label(guild, rid)} = {n - 1}" for rid, n in bonus.items())
+    return "\n".join(f"{role_label(guild, rid)} = {n - 1}" for rid, n in sorted_bonus(bonus))
 
 
 def mentions(ids) -> str:
@@ -602,7 +607,7 @@ def eligibility_summary(s: dict) -> str:
 
 def bonus_summary(s: dict) -> str:
     return clip("\n".join(f"<@&{rid}> · **+{n - 1}** extra {'entry' if n == 2 else 'entries'}"
-                          for rid, n in sorted(s["bonus_roles"].items(), key=lambda kv: -kv[1])), 1024)
+                          for rid, n in sorted_bonus(s["bonus_roles"])), 1024)
 
 
 # ---------- Embeds ----------
