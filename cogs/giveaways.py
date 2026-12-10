@@ -649,7 +649,7 @@ def giveaway_embed(g: dict, entries: int) -> discord.Embed:
         e.add_field(name="🎟️ Bonus entries", value=bonus_summary(s), inline=False)
     if status == "running":
         e.add_field(name="How to enter", value="Click **🎉 Enter** below (or run `/giveaway enter`).", inline=False)
-    return brand_footer(e, f"Giveaway #{g['id']}")
+    return brand_footer(e, f"Giveaway ID {g['id']}")
 
 
 def preset_embed(p: dict, guild: discord.Guild) -> discord.Embed:
@@ -711,7 +711,7 @@ def entries_embed(g: dict, entries: list[tuple[int, int]]) -> discord.Embed:
     e.description = "\n".join(lines) or "No entries yet."
     e.add_field(name="👥 Members", value=f"**{len(entries)}**", inline=True)
     e.add_field(name="🎟️ Tickets", value=f"**{sum(w for _, w in entries)}**", inline=True)
-    return brand_footer(e, f"Giveaway #{g['id']}")
+    return brand_footer(e, f"Giveaway ID {g['id']}")
 
 
 # ---------- Buttons and pop-up forms ----------
@@ -1244,12 +1244,12 @@ class Giveaways(commands.Cog):
             return
         if start_at:
             await interaction.followup.send(
-                f"🕒 Giveaway **#{gid}** scheduled in {channel.mention}: starts <t:{start_at}:R> and runs "
+                f"🕒 Giveaway **ID {gid}** scheduled in {channel.mention}: starts <t:{start_at}:R> and runs "
                 f"{fmt_duration(s['duration_seconds'])}. Cancel it with `/giveaway cancel giveaway:{gid}`.",
                 ephemeral=True)
         else:
             await interaction.followup.send(
-                f"🎉 Giveaway **#{gid}** started in {channel.mention}: {fmt_duration(s['duration_seconds'])}, "
+                f"🎉 Giveaway **ID {gid}** started in {channel.mention}: {fmt_duration(s['duration_seconds'])}, "
                 f"{s['winners']} winner(s). Members join with the **Enter** button.", ephemeral=True)
 
     # ===== /giveaway start =====
@@ -1400,7 +1400,7 @@ class Giveaways(commands.Cog):
         self.request_refresh(g["id"])
 
     @giveaway.command(name="enter", description="Join a giveaway (or just click its Enter button)")
-    @app_commands.describe(giveaway="Giveaway number (optional, defaults to the newest here)")
+    @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest here)")
     async def giveaway_enter(self, interaction: discord.Interaction,
                              giveaway: app_commands.Range[int, 1] | None = None):
         member = guild_member(interaction.user)
@@ -1440,7 +1440,7 @@ class Giveaways(commands.Cog):
         await interaction.response.send_message(msg, ephemeral=True)
 
     @giveaway.command(name="leave", description="Leave a giveaway you joined")
-    @app_commands.describe(giveaway="Giveaway number (optional, defaults to the newest here)")
+    @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest here)")
     async def giveaway_leave(self, interaction: discord.Interaction,
                              giveaway: app_commands.Range[int, 1] | None = None):
         g, error = self.find_giveaway(interaction, giveaway)
@@ -1456,17 +1456,17 @@ class Giveaways(commands.Cog):
         guild = interaction.guild
         if giveaway_id is not None:
             g = self.target_giveaway(guild.id, giveaway_id)
-            return (g, None) if g else (None, f"❌ No giveaway #{giveaway_id} in this server.")
+            return (g, None) if g else (None, f"❌ No giveaway with ID {giveaway_id} in this server.")
         running = self.db.running(guild.id)
         here = [g for g in running if g["channel_id"] == interaction.channel_id]
         if here or running:
             return (here or running)[0], None
-        return None, "❌ There's no giveaway running here. Pass a giveaway number to pick an older one."
+        return None, "❌ There's no giveaway running here. Pass a giveaway ID to pick an older one."
 
     # ===== Mod controls =====
 
     @giveaway.command(name="draw", description="Mods: end a giveaway now and draw the winners")
-    @app_commands.describe(giveaway="Giveaway number (optional, defaults to the newest here)")
+    @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest here)")
     async def giveaway_draw(self, interaction: discord.Interaction,
                             giveaway: app_commands.Range[int, 1] | None = None):
         if not await self.require_mod(interaction):
@@ -1481,10 +1481,10 @@ class Giveaways(commands.Cog):
             await interaction.followup.send(f"❌ {error}", ephemeral=True)
             return
         await interaction.followup.send(
-            f"🎉 Winner(s) drawn for **#{g['id']}**: " + ", ".join(f"<@{uid}>" for uid in winners), ephemeral=True)
+            f"🎉 Winner(s) drawn for giveaway **ID {g['id']}**: " + ", ".join(f"<@{uid}>" for uid in winners), ephemeral=True)
 
     @giveaway.command(name="reroll", description="Mods: redraw all winners, or replace one winner")
-    @app_commands.describe(giveaway="Giveaway number (optional, defaults to the newest ended one here)",
+    @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest ended one here)",
                            winner="Replace only this winner (e.g. they didn't claim the prize)")
     async def giveaway_reroll(self, interaction: discord.Interaction,
                               giveaway: app_commands.Range[int, 1] | None = None,
@@ -1501,7 +1501,7 @@ class Giveaways(commands.Cog):
         else:
             g = self.target_giveaway(interaction.guild.id, giveaway)
             if g is None:
-                await interaction.response.send_message(f"❌ No giveaway #{giveaway} in this server.", ephemeral=True)
+                await interaction.response.send_message(f"❌ No giveaway with ID {giveaway} in this server.", ephemeral=True)
                 return
         await interaction.response.defer(ephemeral=True, thinking=True)
         winners, error = await self.draw(g["id"], reroll=True, replace=winner.id if winner else None)
@@ -1510,10 +1510,10 @@ class Giveaways(commands.Cog):
             return
         what = f"replaced {winner.mention} with" if winner else "new winner(s):"
         await interaction.followup.send(
-            f"🎲 Rerolled **#{g['id']}**, {what} " + ", ".join(f"<@{uid}>" for uid in winners), ephemeral=True)
+            f"🎲 Rerolled giveaway **ID {g['id']}**, {what} " + ", ".join(f"<@{uid}>" for uid in winners), ephemeral=True)
 
     @giveaway.command(name="cancel", description="Mods: cancel a running or scheduled giveaway")
-    @app_commands.describe(giveaway="Giveaway number (optional, defaults to the newest here)")
+    @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest here)")
     async def giveaway_cancel(self, interaction: discord.Interaction,
                               giveaway: app_commands.Range[int, 1] | None = None):
         if not await self.require_mod(interaction):
@@ -1530,7 +1530,7 @@ class Giveaways(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         self.db.set_giveaway(g["id"], status="cancelled", ended_at=now_ts())
         await self.refresh_card(g["id"])
-        await interaction.followup.send(f"⛔ Giveaway **#{g['id']}** cancelled.", ephemeral=True)
+        await interaction.followup.send(f"⛔ Giveaway **ID {g['id']}** cancelled.", ephemeral=True)
 
     @giveaway.command(name="list", description="Show this server's giveaways")
     @app_commands.describe(limit="How many to show (default 10)")
@@ -1547,14 +1547,14 @@ class Giveaways(commands.Cog):
                     else f"<t:{g.get('ended_at') or g['ends_at']}:R>")
             winners = load_json(g.get("winner_ids"), [])
             win = " · 🏆 " + ", ".join(f"<@{uid}>" for uid in winners) if winners else ""
-            lines.append(f"`#{g['id']}` {g['emoji'] or DEFAULT_EMOJI} **{clip(g['title'], 50)}** · {status} · "
+            lines.append(f"`ID {g['id']}` {g['emoji'] or DEFAULT_EMOJI} **{clip(g['title'], 50)}** · {status} · "
                          f"{g['entries']} entries · {when}{win}")
         e = discord.Embed(title="🎉 Giveaways in this server", description=clip("\n".join(lines), 4096), color=GOLD)
         await interaction.response.send_message(embed=brand_footer(e), ephemeral=True,
                                                 allowed_mentions=discord.AllowedMentions.none())
 
     @giveaway.command(name="entries", description="Show who's in a giveaway")
-    @app_commands.describe(giveaway="Giveaway number (optional, defaults to the newest here)")
+    @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest here)")
     async def giveaway_entries(self, interaction: discord.Interaction,
                                giveaway: app_commands.Range[int, 1] | None = None):
         g, error = self.find_giveaway(interaction, giveaway)
@@ -1698,7 +1698,7 @@ class Giveaways(commands.Cog):
         if g.get("message_id"):
             e.add_field(name="🔗 Giveaway",
                         value=f"https://discord.com/channels/{guild.id}/{g['channel_id']}/{g['message_id']}")
-        e.set_footer(text=f"Giveaway #{g['id']} · contact a mod to claim your prize")
+        e.set_footer(text=f"Giveaway ID {g['id']} · contact a mod to claim your prize")
         try:
             await user.send(embed=e)
         except discord.HTTPException:
@@ -1855,7 +1855,7 @@ class Giveaways(commands.Cog):
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
     @preset_group.command(name="save", description="Save an existing giveaway's settings as a preset")
-    @app_commands.describe(name="Preset name", giveaway="Giveaway number (default: the newest here)",
+    @app_commands.describe(name="Preset name", giveaway="Giveaway ID (default: the newest here)",
                            overwrite="Replace a preset with the same name")
     @app_commands.autocomplete(name=preset_autocomplete)
     async def preset_save(self, interaction: discord.Interaction,
@@ -1871,7 +1871,7 @@ class Giveaways(commands.Cog):
             recent = [r for r in self.db.recent(guild.id, 25) if r["channel_id"] == interaction.channel_id]
             g = recent[0] if recent else None
         if g is None:
-            await interaction.response.send_message("❌ Couldn't find that giveaway. Pass its number.", ephemeral=True)
+            await interaction.response.send_message("❌ Couldn't find that giveaway. Pass its ID.", ephemeral=True)
             return
         columns = settings_columns(row_settings(g))
         existing = self.db.preset(guild.id, name)
@@ -1889,7 +1889,7 @@ class Giveaways(commands.Cog):
         else:
             self.db.create_preset(guild.id, name, columns, interaction.user.id)
         embed, view = self.preset_panel(guild, name, interaction.user.id)
-        await interaction.response.send_message(f"🎛️ Saved giveaway **#{g['id']}** as preset **{name}**.",
+        await interaction.response.send_message(f"🎛️ Saved giveaway **ID {g['id']}** as preset **{name}**.",
                                                 embed=embed, view=view, ephemeral=True)
 
     @preset_group.command(name="list", description="List this server's presets")
@@ -2049,7 +2049,7 @@ class Giveaways(commands.Cog):
         lines.append(f"🎉 Running: **{len(running)}** · 🕒 Scheduled: **{len(scheduled)}**")
         lines.append(f"🎛️ Presets: **{len(presets)}/{MAX_PRESETS}** · 🔁 Repeating: **{len(recurring)}**")
         for g in running[:5]:
-            lines.append(f"- `#{g['id']}` {clip(g['title'], 40)} · {g['entries']} entries · <t:{g['ends_at']}:R>")
+            lines.append(f"- `ID {g['id']}` {clip(g['title'], 40)} · {g['entries']} entries · <t:{g['ends_at']}:R>")
         for p in recurring[:5]:
             lines.append(f"- 🔁 **{p['name']}** every {fmt_duration(p['repeat_every'])} · next <t:{p['next_run']}:R>")
 
