@@ -64,16 +64,42 @@ def fmt_duration(seconds: int) -> str:
     return " ".join(parts)
 
 
+DURATION_UNITS = {
+    1: ("s", "sec", "secs", "second", "seconds"),
+    60: ("m", "min", "mins", "minute", "minutes"),
+    3600: ("h", "hr", "hrs", "hour", "hours"),
+    86400: ("d", "day", "days"),
+    604800: ("w", "wk", "wks", "week", "weeks"),
+    2592000: ("mo", "mos", "mth", "mths", "month", "months"),  # 30 days
+    31536000: ("y", "yr", "yrs", "year", "years"),             # 365 days
+}
+UNIT_SECONDS = {name: size for size, names in DURATION_UNITS.items() for name in names}
+# Longest names first so "mo" wins over "m" and "min" over "m"
+_UNIT_RE = "|".join(sorted(UNIT_SECONDS, key=len, reverse=True))
+DURATION_TOKEN = re.compile(rf"(?:(\d+(?:\.\d+)?)\s*|(?<![a-z])(an?)\s+)({_UNIT_RE})(?![a-z])")
+
+
 def parse_duration(text: str) -> int | None:
-    """'10m', '1h30m', '2d', '45' (minutes) -> seconds. None if invalid."""
-    text = text.strip().lower().replace(" ", "")
+    """Duration text -> seconds. None if invalid.
+
+    Accepts '10m', '1h30m', '2d', '45' (minutes), and words: '1 week', '2 days 12 hours',
+    '1 hour and 30 minutes', 'a month', '1.5 hours'. 'm' is minutes; months are 30 days.
+    """
+    text = text.strip().lower()
     if text.isdigit():
         return int(text) * 60
-    units = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
-    tokens = re.findall(r"(\d+)([smhdw])", text)
-    if not tokens or "".join(n + u for n, u in tokens) != text:
+    total = 0.0
+    pos = 0
+    for match in DURATION_TOKEN.finditer(text):
+        # Only spaces, commas and "and" may sit between parts
+        if text[pos:match.start()].replace(",", " ").replace("and", " ").strip():
+            return None
+        amount = float(match.group(1)) if match.group(1) else 1.0  # "a week", "an hour"
+        total += amount * UNIT_SECONDS[match.group(3)]
+        pos = match.end()
+    if pos == 0 or text[pos:].strip(" ,."):
         return None
-    return sum(int(n) * units[u] for n, u in tokens)
+    return int(round(total)) or None
 
 
 def audit_reason(mod: discord.abc.User, reason: str | None) -> str:
@@ -486,7 +512,7 @@ class Moderation(commands.Cog):
     @app_commands.command(name="mute", description="Mods: time out a member (they can't chat, react or join voice)")
     @app_commands.describe(
         member="Member to mute",
-        duration="How long, e.g. 10m, 1h, 1h30m, 2d (max 28d). A plain number means minutes",
+        duration="How long, e.g. 10 minutes, 1 hour, 2 days, 1h30m (max 28 days). Plain number = minutes",
         reason="Why (shown in the log and sent to them)",
     )
     @app_commands.guild_only()
@@ -497,7 +523,7 @@ class Moderation(commands.Cog):
         seconds = parse_duration(duration)
         if not seconds or seconds > MAX_TIMEOUT:
             await interaction.response.send_message(
-                "Duration must be like `10m`, `1h30m` or `2d`, between 1 second and 28 days.", ephemeral=True
+                "Duration must be like `10 minutes`, `1 hour`, `2 days` or `1h30m`, between 1 second and 28 days.", ephemeral=True
             )
             return
         if problem := self.target_problem(interaction.user, member, "mute"):

@@ -295,7 +295,7 @@ def settings_columns(s: dict) -> dict:
 def validate_settings(s: dict, guild: discord.Guild) -> str | None:
     """Why these settings can't be used, or None if they're fine."""
     if not MIN_DURATION <= s["duration_seconds"] <= MAX_DURATION:
-        return "Duration must be between `1m` and `90d`, e.g. `1h30m` or `7d`."
+        return "Duration must be between 1 minute and 90 days, e.g. `1 week`, `2 days` or `1h30m`."
     if not 1 <= s["winners"] <= MAX_WINNERS:
         return f"Winners must be between 1 and {MAX_WINNERS}."
     if len(s["prizes"]) > MAX_WINNERS:
@@ -799,7 +799,8 @@ class PresetModal(discord.ui.Modal):
 
         if section == "basics":
             add("title", "Giveaway title", s["title"] or name, "e.g. Weekly IEM giveaway", max_length=256)
-            add("duration", "Duration", fmt_duration(s["duration_seconds"]), "e.g. 2d, 12h, 1h30m", max_length=20)
+            add("duration", "Duration", fmt_duration(s["duration_seconds"]), "e.g. 1 week, 2 days, 1 hour 30 minutes",
+                max_length=40)
             add("winners", "Number of winners", str(s["winners"]), f"1–{MAX_WINNERS}", max_length=2)
             add("emoji", "Card emoji", s["emoji"], "e.g. 🎉", max_length=8)
             add("description", "Card text (optional)", s["description"], "Shown on the giveaway card",
@@ -833,7 +834,7 @@ class PresetModal(discord.ui.Modal):
             s["title"] = clip(v["title"], 256) or p["name"]
             seconds = parse_duration(v["duration"]) if v["duration"] else None
             if not seconds:
-                problems.append(f"Duration `{clip(v['duration'], 20)}` isn't valid. Try `2d` or `1h30m`.")
+                problems.append(f"Duration `{clip(v['duration'], 20)}` isn't valid. Try `1 week`, `2 days` or `1h30m`.")
             else:
                 s["duration_seconds"] = seconds
             if not v["winners"].isdigit():
@@ -1097,7 +1098,7 @@ class Giveaways(commands.Cog):
         if duration:
             seconds = parse_duration(duration)
             if not seconds:
-                return {}, f"Duration `{clip(duration, 20)}` isn't valid. Try `2d`, `12h` or `1h30m`."
+                return {}, f"Duration `{clip(duration, 20)}` isn't valid. Try `1 week`, `2 days` or `1h30m`."
             o["duration_seconds"] = seconds
         if prize:
             o["prize"] = clip(prize, MAX_PRIZE)
@@ -1207,7 +1208,7 @@ class Giveaways(commands.Cog):
         else:
             s = default_settings()
             if not (overrides or {}).get("duration_seconds"):
-                return await fail("Give it a duration, e.g. `1h` or `2d` (or use a preset).")
+                return await fail("Give it a duration, e.g. `1 day` or `1 week` (or use a preset).")
         s.update(overrides or {})
         if not s.get("title"):
             return await fail("Give it a title.")
@@ -1227,7 +1228,7 @@ class Giveaways(commands.Cog):
         if starts_in:
             delay = parse_duration(starts_in)
             if not delay or delay > MAX_START_DELAY:
-                return await fail("`starts_in` must be a duration up to 30 days, e.g. `2h` or `1d`.")
+                return await fail("`starts_in` must be a duration up to 30 days, e.g. `2 hours` or `1 day`.")
             start_at = now_ts() + delay
 
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -1251,7 +1252,7 @@ class Giveaways(commands.Cog):
     @giveaway.command(name="start", description="Mods: start a giveaway (now or later)")
     @app_commands.describe(
         title="Giveaway title, e.g. 'HD 800 S giveaway' (optional with a preset)",
-        duration="How long it runs, e.g. 1h, 2d, 1h30m",
+        duration="How long it runs, e.g. 1 week, 2 days, 1 hour 30 minutes, 1h30m",
         prize="What the winner gets",
         description="Extra text shown on the card",
         winners="How many winners (default 1)",
@@ -1263,7 +1264,7 @@ class Giveaways(commands.Cog):
         excluded_roles="Roles that can't enter, e.g. @Muted, @Past winner",
         bonus_roles="Extra entries per role, e.g. @Server Booster=1, @Patron=2",
         min_account_days="Account must be this many days old to enter",
-        starts_in="Start later instead of now, e.g. 2h or 1d",
+        starts_in="Start later instead of now, e.g. 2 hours or 1 day",
         preset="Use a saved preset (other options override it)",
     )
     @app_commands.autocomplete(preset=preset_autocomplete)
@@ -1519,9 +1520,12 @@ class Giveaways(commands.Cog):
         if g["status"] not in ("running", "scheduled"):
             await interaction.response.send_message("That giveaway already ended.", ephemeral=True)
             return
+        # Acknowledge first: if this interaction is already dead (e.g. another bot process
+        # answered it), stop here instead of changing state nobody gets told about.
+        await interaction.response.defer(ephemeral=True, thinking=True)
         self.db.set_giveaway(g["id"], status="cancelled", ended_at=now_ts())
-        await interaction.response.send_message(f"⛔ Giveaway **#{g['id']}** cancelled.", ephemeral=True)
         await self.refresh_card(g["id"])
+        await interaction.followup.send(f"⛔ Giveaway **#{g['id']}** cancelled.", ephemeral=True)
 
     @giveaway.command(name="list", description="Show this server's giveaways")
     @app_commands.describe(limit="How many to show (default 10)")
@@ -1808,7 +1812,7 @@ class Giveaways(commands.Cog):
 
     @preset_group.command(name="create", description="Make a new preset and open its editor")
     @app_commands.describe(name="Preset name, e.g. 'weekly'", title="Giveaway title (default: the preset name)",
-                           duration="Default duration, e.g. 2d", winners="Default number of winners",
+                           duration="Default duration, e.g. 2 days or 1 week", winners="Default number of winners",
                            prize="What the winner gets")
     async def preset_create(self, interaction: discord.Interaction,
                             name: app_commands.Range[str, 1, MAX_PRESET_NAME],
@@ -1947,7 +1951,7 @@ class Giveaways(commands.Cog):
         prize="Override the preset's prize",
         winners="Override the preset's winner count",
         channel="Override the preset's channel",
-        starts_in="Start later instead of now, e.g. 2h or 1d",
+        starts_in="Start later instead of now, e.g. 2 hours or 1 day",
     )
     @app_commands.autocomplete(name=preset_autocomplete)
     async def preset_apply(
@@ -1969,8 +1973,8 @@ class Giveaways(commands.Cog):
         await self.start_giveaway(interaction, preset=name, overrides=overrides, starts_in=starts_in)
 
     @preset_group.command(name="schedule", description="Repeat a preset automatically, e.g. every 7 days")
-    @app_commands.describe(name="Preset name", every="How often, e.g. 7d or 1d (at least 1h)",
-                           first_in="When the first one starts, e.g. 2h (default: within a minute)",
+    @app_commands.describe(name="Preset name", every="How often, e.g. 1 week or 1 day (at least 1 hour)",
+                           first_in="When the first one starts, e.g. 2 hours (default: within a minute)",
                            channel="Where to post (default: the preset's channel)")
     @app_commands.autocomplete(name=preset_autocomplete)
     async def preset_schedule(self, interaction: discord.Interaction, name: str, every: str,
@@ -1981,7 +1985,7 @@ class Giveaways(commands.Cog):
         s = row_settings(p)
         seconds = parse_duration(every)
         if not seconds or not MIN_REPEAT <= seconds <= MAX_DURATION:
-            await interaction.response.send_message("❌ `every` must be between `1h` and `90d`.", ephemeral=True)
+            await interaction.response.send_message("❌ `every` must be between 1 hour and 90 days, e.g. `1 week`.", ephemeral=True)
             return
         if seconds < s["duration_seconds"]:
             await interaction.response.send_message(
