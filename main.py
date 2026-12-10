@@ -60,6 +60,7 @@ class CommunityBot(commands.Bot):
         await self.load_extension("cogs.moderation")
         await self.load_extension("cogs.iemranking")
         await self.load_extension("cogs.games")
+        await self.load_extension("cogs.giveaways")
         synced = await self.tree.sync()
         log.info("Synced %d slash command(s)", len(synced))
 
@@ -122,6 +123,16 @@ HELP = [
         ("/iemdle stats", "Your streak and guess distribution"),
         ("/iemcup status", "Current IEM Cup bracket"),
         ("/leaderboard [game]", "Top players in this server"),
+    ], False),
+    ("giveaways", "🎉", "Giveaways", "Prizes, presets and draws", [
+        ("🎉 Enter button", "Click it on a giveaway card and answer a quick math question"),
+        ("/giveaway enter / answer", "Same thing as a slash command"),
+        ("/giveaway leave / list / entries", "Leave a giveaway, see them, see who's in"),
+        ("/giveaway start [title] [duration] [preset]", "Mods. Start a giveaway now or later (`starts_in`)"),
+        ("/giveaway draw / reroll / cancel", "Mods. End early, redraw (or replace one winner), stop"),
+        ("/giveaway preset create|edit|apply", "Mods. Save a whole giveaway setup and reuse it"),
+        ("/giveaway preset schedule <name> <every>", "Mods. Repeat a preset automatically, e.g. weekly"),
+        ("/giveaway check", "Giveaway settings and my permissions"),
     ], False),
     ("moderation", "🛡️", "Moderation", "Staff tools, every action saved as a case", [
         ("/warn <member> <reason>", "Warn and DM them"),

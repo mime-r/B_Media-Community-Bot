@@ -52,6 +52,23 @@ The bot uses **no privileged intents**, so it can't read normal messages. Text c
 | `/gamesconfig channel <channel> [daily_iemdle] [ping_role]` | — | Admins. Make a channel the bot-run game channel (see below) |
 | `/gamesconfig view` / `off` | — | Admins. Health check / stop and unlock the channel |
 | `/gamesconfig answer` | — | Admins. Privately see today's IEMdle answer (spoiler-tagged; each look is logged) |
+| **Giveaways** | | |
+| `/giveaway start [title] [duration] [prize] [description] [winners] [emoji] [channel] [ping_role] [winner_role] [required_role] [excluded_roles] [bonus_roles] [min_account_days] [starts_in] [preset]` | — | Mods. Start a giveaway now, or later with `starts_in`. With `preset`, everything else is optional and overrides it |
+| 🎉 **Enter** button | — | On every giveaway card. Opens a quick math question; answer it to join. Already in? You get a Leave button |
+| `/giveaway enter [giveaway]` / `answer <number>` | — | Same as the button, as slash commands |
+| `/giveaway leave [giveaway]` | — | Leave a giveaway you joined |
+| `/giveaway draw [giveaway]` | — | Mods. End it now and draw (it also draws automatically when time runs out) |
+| `/giveaway reroll [giveaway] [winner]` | — | Mods. Redraw all winners, or with `winner` replace just that one |
+| `/giveaway cancel [giveaway]` | — | Mods. Stop a running or scheduled giveaway |
+| `/giveaway list [limit]` | — | This server's giveaways, with winners |
+| `/giveaway entries [giveaway]` | — | Who's in a giveaway, with bonus tickets |
+| `/giveaway check` | — | Giveaway settings + a permission health check |
+| `/giveaway preset create <name> [title] [duration] [winners] [prize]` | — | Mods. Make a preset and open its editor |
+| `/giveaway preset edit <name>` | — | Mods. Editor: buttons for basics / prizes / entry rules, pickers for channel, ping role and winner role |
+| `/giveaway preset save <name> [giveaway] [overwrite]` | — | Mods. Save an existing giveaway's setup as a preset |
+| `/giveaway preset apply <name> [title] [duration] [prize] [winners] [channel] [starts_in]` | — | Mods. Start a giveaway from a preset |
+| `/giveaway preset schedule <name> <every> [first_in] [channel]` / `unschedule <name>` | — | Mods. Repeat a preset automatically (e.g. every `7d`), or stop it |
+| `/giveaway preset list` / `view` / `rename` / `duplicate` / `delete` | — | Mods. Manage presets |
 
 Right-click a user → **Apps → View Setup** also works.
 
@@ -80,8 +97,20 @@ Safety rules: no acting on yourself, the owner, the bot, anyone with an equal/hi
 - **IEM Cup**: mods run a bracket (goes to the game channel by default). The announcement shows the seeds; every match is posted in the event's thread with two vote buttons (one vote per member, tap again to switch). Rounds close automatically (checked every minute); ties go to the higher reviewer score. Buttons keep working after a restart. Correct votes earn 1 prediction point. One event per server at a time.
 - Test an IEM Cup quickly with `round_length: 1m`.
 
+## Giveaways
+- **Starting one**: `/giveaway start title:"HD 800 S" duration:2d prize:"A pair of HD 800 S"`. Mods only (Administrators, Manage Server, or a configured mod role). Add `starts_in:2h` to post it later. The card, its button and the timer live in the database, so they survive restarts.
+- **Joining**: members click **🎉 Enter** on the card and answer a small math question (`7 + 5 = ?`) in a pop-up. The question is tied to one giveaway and one user, expires after 10 minutes, and 5 wrong answers lock them out for a minute — enough to stop bots, not enough to bother people. `/giveaway enter` + `/giveaway answer` do the same without the button.
+- **Drawing**: the bot checks every minute and draws when the timer runs out. Winners are pinged under the card and DMed their prize. Mods can end early (`/giveaway draw`), redraw everyone (`/giveaway reroll`) or replace one winner who didn't claim (`/giveaway reroll winner:@them`).
+- **Prizes**: one prize for everyone, or a prize per place (🥇 🥈 🥉 …), set in a preset's **Prizes** form, one per line.
+- **Entry rules**: required roles (any or all of them), excluded roles, minimum account age. They're re-checked at draw time: someone who lost the role or left the server isn't drawn.
+- **Bonus entries**: give roles extra tickets, e.g. `Server Booster = 2`. A member gets their best bonus (not the sum), up to ×10. On `/giveaway start` write it as `bonus_roles:"@Server Booster=2, @Patron=3"`.
+- **Winner role**: optional. The bot grants it to winners, so it needs **Manage Roles** and its role must sit above the winner role (it checks and tells you if not).
+- **Presets**: `/giveaway preset create weekly` opens an editor. Buttons open forms for basics, prizes and entry rules (role lists are one per line, by name, mention or ID); pickers set the channel, ping role and winner role. Every change saves right away. Then `/giveaway preset apply weekly` (or `/giveaway start preset:weekly`) runs it; options you pass override the preset. `/giveaway preset save` turns a past giveaway into a preset. Up to 25 per server, mods only.
+- **Repeating giveaways**: `/giveaway preset schedule weekly every:7d channel:#giveaways` starts a giveaway from the preset every 7 days (interval at least `1h` and at least the giveaway's duration). `/giveaway preset unschedule weekly` stops it.
+- **Test it quickly** with `duration:1m`; the bot draws about a minute later.
+
 ## Data
-Setups, moderation settings and cases, game channel settings, IEMdle plays, IEM Cup events/votes and game points are stored in `bmedia.db` (SQLite, created automatically next to `main.py`). Override location with `DB_PATH` env var. **Back this file up** — deleting it wipes all profiles.
+Setups, moderation settings and cases, game channel settings, IEMdle plays, IEM Cup events/votes, game points and giveaways (with their presets, entries and captchas) are stored in `bmedia.db` (SQLite, created automatically next to `main.py`). Override location with `DB_PATH` env var. **Back this file up** — deleting it wipes all profiles.
 
 ## Legal
 - [Terms of Service](TERMS.md)
@@ -91,7 +120,7 @@ Setups, moderation settings and cases, game channel settings, IEMdle plays, IEM 
 1. https://discord.com/developers/applications → **New Application** → name `B_Media Community Bot`.
 2. **Bot** tab → **Reset Token** → copy token (keep secret).
 3. Same tab → no privileged intents needed (Server Members and Message Content can stay off). Prefix commands then only work by @mentioning the bot, e.g. `@B_Media Community Bot ping`.
-4. **OAuth2 → URL Generator** → scopes `bot` + `applications.commands`; permissions: Send Messages, Embed Links, Read Message History, View Channels, Manage Channels (for `/slowmode`), Kick Members, Ban Members, Moderate Members (for `/mute`). Already invited? Add these to the bot's role in Server Settings → Roles instead. Open URL → invite to server.
+4. **OAuth2 → URL Generator** → scopes `bot` + `applications.commands`; permissions: Send Messages, Embed Links, Read Message History, View Channels, Manage Channels (for `/slowmode`), Kick Members, Ban Members, Moderate Members (for `/mute`), Manage Roles (only if giveaways grant a winner role). Already invited? Add these to the bot's role in Server Settings → Roles instead. Open URL → invite to server.
 
 ## 2. Run locally (optional)
 ```
