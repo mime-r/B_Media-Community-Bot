@@ -212,13 +212,16 @@ def role_lines(guild: discord.Guild, ids: list[int]) -> str:
     return "\n".join(role_label(guild, rid) for rid in ids)
 
 
-def sorted_bonus(bonus: dict[int, int]) -> list[tuple[int, int]]:
-    """Bonus roles, fewest extra entries first (ties keep their saved order)."""
-    return sorted(bonus.items(), key=lambda kv: kv[1])
+def sorted_bonus(bonus: dict[int, int], guild: discord.Guild | None = None) -> list[tuple[int, int]]:
+    """Bonus roles, fewest extra entries first; ties follow the server's role order (lowest role first)."""
+    def key(kv):
+        role = guild.get_role(kv[0]) if guild else None
+        return kv[1], role.position if role else float("inf")
+    return sorted(bonus.items(), key=key)
 
 
 def bonus_lines(guild: discord.Guild, bonus: dict[int, int]) -> str:
-    return "\n".join(f"{role_label(guild, rid)} = {n - 1}" for rid, n in sorted_bonus(bonus))
+    return "\n".join(f"{role_label(guild, rid)} = {n - 1}" for rid, n in sorted_bonus(bonus, guild))
 
 
 def mentions(ids) -> str:
@@ -605,9 +608,9 @@ def eligibility_summary(s: dict) -> str:
     return clip("\n".join(lines), 1024)
 
 
-def bonus_summary(s: dict) -> str:
+def bonus_summary(s: dict, guild: discord.Guild | None = None) -> str:
     return clip("\n".join(f"<@&{rid}> · **+{n - 1}** extra {'entry' if n == 2 else 'entries'}"
-                          for rid, n in sorted_bonus(s["bonus_roles"])), 1024)
+                          for rid, n in sorted_bonus(s["bonus_roles"], guild)), 1024)
 
 
 # ---------- Embeds ----------
@@ -616,7 +619,7 @@ STATUS_LABEL = {"running": "🟢 running", "scheduled": "🕒 scheduled", "ended
                 "cancelled": "⛔ cancelled"}
 
 
-def giveaway_embed(g: dict, entries: int) -> discord.Embed:
+def giveaway_embed(g: dict, entries: int, guild: discord.Guild | None = None) -> discord.Embed:
     """The public giveaway card. Rebuilt from the DB so it always matches the stored state."""
     s = row_settings(g)
     status = g["status"]
@@ -646,7 +649,7 @@ def giveaway_embed(g: dict, entries: int) -> discord.Embed:
     if rules := eligibility_summary(s):
         e.add_field(name="📋 Who can enter", value=rules, inline=False)
     if s["bonus_roles"]:
-        e.add_field(name="🎟️ Bonus entries", value=bonus_summary(s), inline=False)
+        e.add_field(name="🎟️ Bonus entries", value=bonus_summary(s, guild), inline=False)
     if status == "running":
         e.add_field(name="How to enter", value="Click **🎉 Enter** below (or run `/giveaway enter`).", inline=False)
     return brand_footer(e, f"Giveaway ID {g['id']}")
@@ -671,7 +674,7 @@ def preset_embed(p: dict, guild: discord.Guild) -> discord.Embed:
     e.add_field(name="🔔 Ping role", value=role_or(s["ping_role_id"], "none"), inline=True)
     e.add_field(name="🏅 Winner role", value=role_or(s["winner_role_id"], "none (announce only)"), inline=True)
     e.add_field(name="📋 Who can enter", value=eligibility_summary(s) or "Everyone", inline=False)
-    e.add_field(name="🎟️ Bonus entries", value=bonus_summary(s) or "none", inline=False)
+    e.add_field(name="🎟️ Bonus entries", value=bonus_summary(s, guild) or "none", inline=False)
     if s["description"]:
         e.add_field(name="📝 Card text", value=clip(s["description"], 1024), inline=False)
     if p.get("repeat_every"):
@@ -1183,7 +1186,7 @@ class Giveaways(commands.Cog):
             content = role.mention
             allowed = discord.AllowedMentions(roles=[role], users=False, everyone=False)
         try:
-            msg = await channel.send(content=content, embed=giveaway_embed(g, 0), view=card_view(giveaway_id),
+            msg = await channel.send(content=content, embed=giveaway_embed(g, 0, guild), view=card_view(giveaway_id),
                                      allowed_mentions=allowed)
         except discord.HTTPException as exc:
             self.db.set_giveaway(giveaway_id, status="cancelled", ended_at=now_ts())
@@ -1731,7 +1734,7 @@ class Giveaways(commands.Cog):
         view = card_view(giveaway_id) if g["status"] == "running" else None
         try:
             await channel.get_partial_message(g["message_id"]).edit(
-                embed=giveaway_embed(g, self.db.entry_count(giveaway_id)), view=view)
+                embed=giveaway_embed(g, self.db.entry_count(giveaway_id), self.bot.get_guild(g["guild_id"])), view=view)
         except discord.HTTPException:
             pass
 
