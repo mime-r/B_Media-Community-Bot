@@ -43,7 +43,7 @@ MAX_START_DELAY = 30 * 86400   # a scheduled giveaway starts at most 30 days out
 MIN_REPEAT = 3600              # recurring presets: at most once an hour
 MAX_WINNERS = 20
 MAX_ROLE_LIST = 10             # roles per required/excluded/bonus list
-MAX_BONUS = 10                 # most tickets one member can have
+MAX_BONUS = 10                 # most tickets one member can have (1 + up to 9 extra)
 MAX_CAPTCHA_TTL = 600          # seconds a captcha stays valid
 MAX_CAPTCHA_TRIES = 5          # wrong answers before a short lockout
 CAPTCHA_LOCKOUT = 60           # seconds locked out after too many wrong answers
@@ -63,7 +63,7 @@ PLACES = ("🥇", "🥈", "🥉")
 
 MENTION_RE = re.compile(r"<@&(\d{15,21})>")
 ROLE_REF_RE = re.compile(r"<@&(\d{15,21})>|(\d{15,21})")
-BONUS_RE = re.compile(r"^(.+?)\s*(?:[=:×x]|\s)\s*(\d{1,2})$", re.IGNORECASE)
+BONUS_RE = re.compile(r"^(.+?)\s*(?:[=:]|\s)\s*\+?(\d{1,2})$")
 
 
 # ---------- Small helpers ----------
@@ -169,24 +169,32 @@ def parse_role_list(guild: discord.Guild, text: str | None) -> tuple[list[int], 
 
 
 def parse_bonus_roles(guild: discord.Guild, text: str | None) -> tuple[dict[int, int], list[str]]:
-    """'Server Booster = 2' per line (or comma-separated) → ({role_id: tickets}, problems)."""
+    """'Server Booster = 1' per line (or comma-separated) → ({role_id: total tickets}, problems).
+
+    The number is EXTRA entries on top of the normal one; a role with no number gets +1.
+    Stored as total tickets (extra + 1).
+    """
     out, bad = {}, []
     items = []
     for line in split_items(text):
         items.extend(p.strip() for p in line.split(",") if p.strip())
     for item in items:
-        m = BONUS_RE.match(item)
-        if not m:
-            bad.append(f"{item} (add a number, e.g. `{clip(item, 30)} = 2`)")
-            continue
-        role = find_role(guild, m.group(1))
-        count = int(m.group(2))
+        role = find_role(guild, item)  # whole line is a role (names like "Level 10" stay intact)
+        extra = 1
         if role is None:
-            bad.append(m.group(1))
-        elif not 2 <= count <= MAX_BONUS:
-            bad.append(f"{role.name} (tickets must be 2–{MAX_BONUS})")
+            m = BONUS_RE.match(item)
+            if not m:
+                bad.append(f"couldn't find role `{clip(item, 40)}`")
+                continue
+            role = find_role(guild, m.group(1))
+            extra = int(m.group(2))
+            if role is None:
+                bad.append(f"couldn't find role `{clip(m.group(1), 40)}`")
+                continue
+        if not 1 <= extra <= MAX_BONUS - 1:
+            bad.append(f"{role.name}: extra entries must be 1–{MAX_BONUS - 1} (got {extra})")
         else:
-            out[role.id] = count
+            out[role.id] = extra + 1
     return out, bad
 
 
@@ -205,7 +213,7 @@ def role_lines(guild: discord.Guild, ids: list[int]) -> str:
 
 
 def bonus_lines(guild: discord.Guild, bonus: dict[int, int]) -> str:
-    return "\n".join(f"{role_label(guild, rid)} = {n}" for rid, n in bonus.items())
+    return "\n".join(f"{role_label(guild, rid)} = {n - 1}" for rid, n in bonus.items())
 
 
 def mentions(ids) -> str:
@@ -593,7 +601,7 @@ def eligibility_summary(s: dict) -> str:
 
 
 def bonus_summary(s: dict) -> str:
-    return clip("\n".join(f"<@&{rid}> · **×{n}** entries"
+    return clip("\n".join(f"<@&{rid}> · **+{n - 1}** extra {'entry' if n == 2 else 'entries'}"
                           for rid, n in sorted(s["bonus_roles"].items(), key=lambda kv: -kv[1])), 1024)
 
 
@@ -692,7 +700,7 @@ def presets_embed(presets: list[dict]) -> discord.Embed:
 
 def entries_embed(g: dict, entries: list[tuple[int, int]]) -> discord.Embed:
     e = discord.Embed(title=f"{g['emoji'] or DEFAULT_EMOJI} {clip(g['title'], 200)} · entries", color=GOLD)
-    lines = [f"<@{uid}>" + (f" · ×{w}" if w > 1 else "") for uid, w in entries[:100]]
+    lines = [f"<@{uid}>" + (f" · +{w - 1} bonus" if w > 1 else "") for uid, w in entries[:100]]
     if len(entries) > 100:
         lines.append(f"…and {len(entries) - 100} more")
     e.description = "\n".join(lines) or "No entries yet."
@@ -807,8 +815,9 @@ class PresetModal(discord.ui.Modal):
                 max_length=3)
             add("excluded", "Excluded roles (optional)", role_lines(guild, s["excluded_role_ids"]),
                 "One per line, e.g.\nMuted\nPast winner", paragraph=True, max_length=1000)
-            add("bonus", "Bonus entries (optional)", bonus_lines(guild, s["bonus_roles"]),
-                "One per line, e.g.\nServer Booster = 2\nPatron = 3", paragraph=True, max_length=1000)
+            add("bonus", "Bonus roles = extra entries", bonus_lines(guild, s["bonus_roles"]),
+                "Pick roles in the panel, or one per line, e.g.\nServer Booster = 1\nPatron = 2",
+                paragraph=True, max_length=1000)
             add("age", "Minimum account age in days", str(s["min_account_days"] or 0), "0 = no minimum",
                 max_length=4)
 
@@ -850,9 +859,11 @@ class PresetModal(discord.ui.Modal):
                 problems.append("Minimum account age must be a number of days.")
             else:
                 s["min_account_days"] = int(v["age"] or 0)
-            for label, bad in (("required", bad_req), ("excluded", bad_exc), ("bonus", bad_bonus)):
+            for label, bad in (("required", bad_req), ("excluded", bad_exc)):
                 if bad:
                     problems.append(f"Unknown {label} role(s): " + ", ".join(clip(b, 60) for b in bad[:5]))
+            if bad_bonus:
+                problems.append("Bonus entries: " + "; ".join(bad_bonus[:5]))
         if not problems and (error := validate_settings(s, self.guild)):
             problems.append(error)
         if problems:
@@ -901,6 +912,14 @@ class PresetPanel(discord.ui.View):
             self.add_item(select)
             self.role_selects[key] = select
 
+        bonus_roles = [r for r in (guild.get_role(rid) for rid in s["bonus_roles"]) if r]
+        self.bonus_select = discord.ui.RoleSelect(
+            min_values=0, max_values=MAX_ROLE_LIST, row=4, default_values=bonus_roles,
+            placeholder="🎟️ Bonus roles: +1 entry each (change amounts in Entry rules)",
+        )
+        self.bonus_select.callback = self._pick_bonus
+        self.add_item(self.bonus_select)
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:
             await interaction.response.send_message("This panel isn't yours. Open your own with "
@@ -930,6 +949,20 @@ class PresetPanel(discord.ui.View):
                 await interaction.response.send_message(f"❌ {problem}", ephemeral=True)
                 return
         await self._save(interaction, channel_id=channel_id)
+
+    async def _pick_bonus(self, interaction: discord.Interaction):
+        p = self.cog.db.preset(self.guild.id, self.name)
+        if p is None:
+            await interaction.response.send_message("❌ That preset no longer exists.", ephemeral=True)
+            return
+        roles = self.bonus_select.values
+        if any(r.is_default() for r in roles):
+            await interaction.response.send_message("❌ @everyone can't be a bonus role.", ephemeral=True)
+            return
+        current = row_settings(p)["bonus_roles"]
+        # Keep amounts already set; newly picked roles get +1 (2 tickets)
+        bonus = {r.id: current.get(r.id, 2) for r in roles}
+        await self._save(interaction, bonus_roles=json.dumps({str(k): v for k, v in bonus.items()}))
 
     def _pick_role(self, key: str):
         async def callback(interaction: discord.Interaction):
@@ -1228,7 +1261,7 @@ class Giveaways(commands.Cog):
         winner_role="Role to give the winners",
         required_role="Members must have this role to enter",
         excluded_roles="Roles that can't enter, e.g. @Muted, @Past winner",
-        bonus_roles="Extra entries, e.g. @Server Booster=2, @Patron=3",
+        bonus_roles="Extra entries per role, e.g. @Server Booster=1, @Patron=2",
         min_account_days="Account must be this many days old to enter",
         starts_in="Start later instead of now, e.g. 2h or 1d",
         preset="Use a saved preset (other options override it)",
@@ -2044,7 +2077,7 @@ class Giveaways(commands.Cog):
         e.add_field(name="📋 Status", value=clip("\n".join(lines), 1024), inline=False)
         e.add_field(name="ℹ️ How it works", value=(
             "• Members click **🎉 Enter** on the card and answer a quick math question.\n"
-            "• Winners are drawn automatically when the timer runs out (bonus roles get extra tickets).\n"
+            "• Winners are drawn automatically when the timer runs out (bonus roles get extra entries).\n"
             "• Mods: `/giveaway draw` to end early, `/giveaway reroll` to redraw (or replace one winner).\n"
             "• Mods: `/giveaway preset create` saves a reusable setup; `preset schedule` repeats it."
         ), inline=False)

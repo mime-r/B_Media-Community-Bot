@@ -64,7 +64,7 @@ The bot uses **no privileged intents**, so it can't read normal messages. Text c
 | `/giveaway entries [giveaway]` | — | Who's in a giveaway, with bonus tickets |
 | `/giveaway check` | — | Giveaway settings + a permission health check |
 | `/giveaway preset create <name> [title] [duration] [winners] [prize]` | — | Mods. Make a preset and open its editor |
-| `/giveaway preset edit <name>` | — | Mods. Editor: buttons for basics / prizes / entry rules, pickers for channel, ping role and winner role |
+| `/giveaway preset edit <name>` | — | Mods. Editor: buttons for basics / prizes / entry rules, pickers for channel, ping role, winner role and bonus roles |
 | `/giveaway preset save <name> [giveaway] [overwrite]` | — | Mods. Save an existing giveaway's setup as a preset |
 | `/giveaway preset apply <name> [title] [duration] [prize] [winners] [channel] [starts_in]` | — | Mods. Start a giveaway from a preset |
 | `/giveaway preset schedule <name> <every> [first_in] [channel]` / `unschedule <name>` | — | Mods. Repeat a preset automatically (e.g. every `7d`), or stop it |
@@ -103,7 +103,7 @@ Safety rules: no acting on yourself, the owner, the bot, anyone with an equal/hi
 - **Drawing**: the bot checks every minute and draws when the timer runs out. Winners are pinged under the card and DMed their prize. Mods can end early (`/giveaway draw`), redraw everyone (`/giveaway reroll`) or replace one winner who didn't claim (`/giveaway reroll winner:@them`).
 - **Prizes**: one prize for everyone, or a prize per place (🥇 🥈 🥉 …), set in a preset's **Prizes** form, one per line.
 - **Entry rules**: required roles (any or all of them), excluded roles, minimum account age. They're re-checked at draw time: someone who lost the role or left the server isn't drawn.
-- **Bonus entries**: give roles extra tickets, e.g. `Server Booster = 2`. A member gets their best bonus (not the sum), up to ×10. On `/giveaway start` write it as `bonus_roles:"@Server Booster=2, @Patron=3"`.
+- **Bonus entries**: pick roles in the preset editor's 🎟️ picker. Each gets +1 extra entry; change amounts in **Entry rules** (`Server Booster = 2` means 2 extra, so 3 entries). A member gets their best bonus (not the sum), up to +9. On `/giveaway start` write it as `bonus_roles:"@Server Booster=1, @Patron=2"`.
 - **Winner role**: optional. The bot grants it to winners, so it needs **Manage Roles** and its role must sit above the winner role (it checks and tells you if not).
 - **Presets**: `/giveaway preset create weekly` opens an editor. Buttons open forms for basics, prizes and entry rules (role lists are one per line, by name, mention or ID); pickers set the channel, ping role and winner role. Every change saves right away. Then `/giveaway preset apply weekly` (or `/giveaway start preset:weekly`) runs it; options you pass override the preset. `/giveaway preset save` turns a past giveaway into a preset. Up to 25 per server, mods only.
 - **Repeating giveaways**: `/giveaway preset schedule weekly every:7d channel:#giveaways` starts a giveaway from the preset every 7 days (interval at least `1h` and at least the giveaway's duration). `/giveaway preset unschedule weekly` stops it.
