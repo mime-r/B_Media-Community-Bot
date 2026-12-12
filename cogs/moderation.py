@@ -741,6 +741,7 @@ class Moderation(commands.Cog):
             msg = "Discord refused: I'm missing a permission, or that member's role is above mine."
         else:
             raise error
+        interaction.extras["error_handled"] = True  # main.py's global handler then stays quiet
         if interaction.response.is_done():
             await interaction.followup.send(msg, ephemeral=True)
         else:

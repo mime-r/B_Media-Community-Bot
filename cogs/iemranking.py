@@ -205,7 +205,10 @@ class IEMRankingAPI:
         try:
             async with self._session().get(API_BASE + endpoint, params=params) as resp:
                 if resp.status == 429:
-                    retry = int(resp.headers.get("Retry-After", "60") or 60)
+                    try:
+                        retry = max(1, math.ceil(float(resp.headers.get("Retry-After") or 60)))
+                    except ValueError:
+                        retry = 60
                     if endpoint != "catalog":  # catalog's own downloads-per-day limit shouldn't stop everything
                         self.blocked_until = now + retry
                     log.warning("IEMRanking 429 on %s: retry in %ss", endpoint, retry)
@@ -535,14 +538,15 @@ class RankingView(discord.ui.View):
             # Flipping back to an already-seen page is free; new pages count as a use
             if self.api.peek("ranking", **self.params, offset=offset) is None and not await gate(interaction):
                 return
+            await interaction.response.defer()  # the API can take a few seconds; Discord allows 3
             try:
                 data = await self.api.ranking(**self.params, offset=offset)
             except APIError as exc:
-                await interaction.response.send_message(str(exc), ephemeral=True)
+                await interaction.followup.send(str(exc), ephemeral=True)
                 return
             self.data = data
             self.render()
-            await interaction.response.edit_message(embed=build_ranking_embed(data), view=self)
+            await interaction.edit_original_response(embed=build_ranking_embed(data), view=self)
         return callback
 
     async def on_timeout(self):

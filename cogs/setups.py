@@ -280,7 +280,7 @@ class ProfileModal(discord.ui.Modal):
             ti = discord.ui.TextInput(
                 label=label,
                 placeholder=clip(placeholder, 100),
-                default=current.get(key) or None,
+                default=(current.get(key) or "")[:max_len] or None,  # Discord rejects defaults over max_length
                 required=False,
                 max_length=max_len,
                 style=discord.TextStyle.paragraph if paragraph else discord.TextStyle.short,

@@ -68,19 +68,33 @@ class CommunityBot(commands.Bot):
 bot = CommunityBot()
 
 
+def is_dead_interaction(exc: BaseException) -> bool:
+    """10062 Unknown interaction / 40060 already acknowledged: too slow, or another bot copy answered."""
+    return isinstance(exc, discord.HTTPException) and exc.code in (10062, 40060)
+
+
 @bot.tree.error
 async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
     import sqlite3
     cause = getattr(error, "original", error)
+    name = interaction.command and interaction.command.qualified_name
+    if is_dead_interaction(cause):
+        log.warning("Command %r: Discord says the interaction is gone (%s). If this keeps happening, check that only "
+                    "ONE copy of the bot is running with this token (or the host is very slow).", name, cause)
+        return
+    if interaction.extras.get("error_handled"):  # a cog already told the user
+        return
     if isinstance(cause, sqlite3.OperationalError):
         log_storage()  # log space at the moment it failed
         msg = "⚠️ Couldn't save that right now (storage problem on the bot's host). Please try again later."
-        send = interaction.followup.send if interaction.response.is_done() else interaction.response.send_message
-        try:
-            await send(msg, ephemeral=True)
-        except discord.HTTPException:
-            pass
-    log.error("Ignoring exception in command %r", interaction.command and interaction.command.name, exc_info=error)
+    else:
+        msg = "⚠️ Something went wrong running that command. It's been logged; please try again."
+    send = interaction.followup.send if interaction.response.is_done() else interaction.response.send_message
+    try:
+        await send(msg, ephemeral=True)
+    except discord.HTTPException:
+        pass
+    log.error("Ignoring exception in command %r", name, exc_info=error)
 
 
 # ---------- Events ----------

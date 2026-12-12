@@ -107,6 +107,8 @@ Safety rules: no acting on yourself, the owner, the bot, anyone with an equal/hi
 - **Winner role**: optional. The bot grants it to winners, so it needs **Manage Roles** and its role must sit above the winner role (it checks and tells you if not).
 - **Presets**: `/giveaway preset create weekly` opens an editor. Buttons open forms for basics, prizes and entry rules (role lists are one per line, by name, mention or ID); pickers set the channel, ping role and winner role. Every change saves right away. Then `/giveaway preset apply weekly` (or `/giveaway start preset:weekly`) runs it; options you pass override the preset. `/giveaway preset save` turns a past giveaway into a preset. Up to 25 per server, mods only.
 - **Repeating giveaways**: `/giveaway preset schedule weekly every:7d channel:#giveaways` starts a giveaway from the preset every 7 days (interval at least `1h` and at least the giveaway's duration). `/giveaway preset unschedule weekly` stops it.
+- **Picking a giveaway**: the `giveaway` option suggests giveaways as you type (`ID 5 · Monthly Giveaway · running`). If a mod command like `draw` or `cancel` could mean more than one giveaway, the bot lists them and asks you to pick, instead of guessing.
+- **Deleting a giveaway card cancels the giveaway**, so it can't draw later. Use `/giveaway cancel` to keep the card visible as cancelled.
 - **Durations** can be written naturally: `1 week`, `2 days 12 hours`, `1 hour and 30 minutes`, `a month` (30 days), or short like `1h30m`. `m` means minutes, `mo` months. Same everywhere a duration is asked for (giveaways, `/mute`, IEM Cup).
 - **Test it quickly** with `duration:1m`; the bot draws about a minute later.
 

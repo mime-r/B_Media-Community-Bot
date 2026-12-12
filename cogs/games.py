@@ -1206,6 +1206,8 @@ class Games(commands.Cog):
             if names:
                 source = "manual"
                 ranking_cog = self.bot.get_cog("IEMRanking")
+                if ranking_cog is None:
+                    raise APIError("IEMRanking isn't loaded, so I can't look up the entrants.")
                 field, missing = [], []
                 for n in names:
                     results, _ = await ranking_cog.find(n)

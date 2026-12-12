@@ -402,6 +402,7 @@ class GiveawayDB:
         if "prize" in added.get("giveaway_presets", set()):
             c.execute("UPDATE giveaway_presets SET prize = description, description = NULL")
         c.execute("CREATE INDEX IF NOT EXISTS giveaways_status ON giveaways (status, ends_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS giveaways_message ON giveaways (message_id)")
         c.commit()
 
     # ----- presets -----
@@ -454,7 +455,7 @@ class GiveawayDB:
 
     def create(self, guild_id: int, channel_id: int, columns: dict, *, created_by: int, status: str,
                start_at: int, ends_at: int, preset_name: str | None) -> int:
-        data = {"guild_id": guild_id, "channel_id": channel_id, **columns, "status": status,
+        data = {**columns, "guild_id": guild_id, "channel_id": channel_id, "status": status,
                 "start_at": start_at, "ends_at": ends_at, "created_by": created_by, "created_at": now_ts(),
                 "entries": 0, "preset_name": preset_name}
         keys = ", ".join(data)
@@ -489,6 +490,10 @@ class GiveawayDB:
         rows = self.conn.execute("SELECT * FROM giveaways WHERE status = 'scheduled' AND start_at <= ?",
                                  (now,)).fetchall()
         return [dict(r) for r in rows]
+
+    def by_message(self, message_id: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM giveaways WHERE message_id = ?", (message_id,)).fetchone()
+        return dict(row) if row else None
 
     def recent(self, guild_id: int, limit: int = 10) -> list[dict]:
         rows = self.conn.execute("SELECT * FROM giveaways WHERE guild_id = ? ORDER BY id DESC LIMIT ?",
@@ -1143,6 +1148,19 @@ class Giveaways(commands.Cog):
         return [app_commands.Choice(name=p["name"], value=p["name"])
                 for p in self.db.presets(interaction.guild_id) if current in p["name"].lower()][:25]
 
+    async def giveaway_autocomplete(self, interaction: discord.Interaction, current: str):
+        """'ID 5 · Monthly giveaway · running' suggestions: live ones first, then recent."""
+        order = {"running": 0, "scheduled": 1, "ended": 2, "cancelled": 3}
+        rows = sorted(self.db.recent(interaction.guild_id, 50), key=lambda g: (order.get(g["status"], 4), -g["id"]))
+        q = current.strip().lower().removeprefix("id").strip()
+        out = []
+        for g in rows:
+            if q and not (str(g["id"]).startswith(q) or q in (g["title"] or "").lower()):
+                continue
+            label = f"ID {g['id']} · {clip(g['title'] or '', 60)} · {STATUS_LABEL.get(g['status'], g['status'])}"
+            out.append(app_commands.Choice(name=clip(label, 100), value=g["id"]))
+        return out[:25]
+
     def preset_panel(self, guild: discord.Guild, name: str, owner_id: int) -> tuple[discord.Embed, discord.ui.View]:
         p = self.db.preset(guild.id, name)
         embed = preset_embed(p, guild)
@@ -1369,7 +1387,7 @@ class Giveaways(commands.Cog):
         if member is None:
             await interaction.response.send_message("This only works in a server.", ephemeral=True)
             return
-        g = self.target_giveaway(interaction.guild_id, giveaway_id)
+        g = self.heal_channel(self.target_giveaway(interaction.guild_id, giveaway_id), interaction)
         if g and (e := self.db.entry(giveaway_id, member.id)):
             extra = f" with **{e['weight']}** entries" if (e["weight"] or 1) > 1 else ""
             await interaction.response.send_message(f"✅ You're already in{extra}. Good luck!", ephemeral=True,
@@ -1384,6 +1402,14 @@ class Giveaways(commands.Cog):
             await interaction.response.send_message(error, ephemeral=True)
             return
         await interaction.response.send_modal(CaptchaModal(self, giveaway_id, question))
+
+    def heal_channel(self, g: dict | None, interaction: discord.Interaction) -> dict | None:
+        """Older giveaways could be saved without their channel. A click on the card tells us where it is."""
+        if g and not g.get("channel_id") and interaction.message and interaction.message.id == g.get("message_id"):
+            self.db.set_giveaway(g["id"], channel_id=interaction.channel_id)
+            g["channel_id"] = interaction.channel_id
+            log.info("Giveaway #%s: recovered its channel %s", g["id"], interaction.channel_id)
+        return g
 
     async def button_leave(self, interaction: discord.Interaction, giveaway_id: int):
         g = self.target_giveaway(interaction.guild_id, giveaway_id)
@@ -1404,6 +1430,7 @@ class Giveaways(commands.Cog):
 
     @giveaway.command(name="enter", description="Join a giveaway (or just click its Enter button)")
     @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest here)")
+    @app_commands.autocomplete(giveaway=giveaway_autocomplete)
     async def giveaway_enter(self, interaction: discord.Interaction,
                              giveaway: app_commands.Range[int, 1] | None = None):
         member = guild_member(interaction.user)
@@ -1444,6 +1471,7 @@ class Giveaways(commands.Cog):
 
     @giveaway.command(name="leave", description="Leave a giveaway you joined")
     @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest here)")
+    @app_commands.autocomplete(giveaway=giveaway_autocomplete)
     async def giveaway_leave(self, interaction: discord.Interaction,
                              giveaway: app_commands.Range[int, 1] | None = None):
         g, error = self.find_giveaway(interaction, giveaway)
@@ -1454,27 +1482,38 @@ class Giveaways(commands.Cog):
 
     # ----- giveaway lookup -----
 
-    def find_giveaway(self, interaction: discord.Interaction, giveaway_id: int | None) -> tuple[dict | None, str | None]:
-        """By number, else the newest running one in this channel (then in the server). (giveaway, error)."""
+    def find_giveaway(self, interaction: discord.Interaction, giveaway_id: int | None, *,
+                      statuses: tuple[str, ...] = ("running",),
+                      exact: bool = False) -> tuple[dict | None, str | None]:
+        """By ID, else the giveaway in this channel (then in the server). (giveaway, error).
+
+        exact=True (mod actions like draw/cancel): if more than one giveaway could be meant,
+        refuse and list them instead of guessing the newest one.
+        """
         guild = interaction.guild
         if giveaway_id is not None:
             g = self.target_giveaway(guild.id, giveaway_id)
             return (g, None) if g else (None, f"❌ No giveaway with ID {giveaway_id} in this server.")
-        running = self.db.running(guild.id)
-        here = [g for g in running if g["channel_id"] == interaction.channel_id]
-        if here or running:
-            return (here or running)[0], None
-        return None, "❌ There's no giveaway running here. Pass a giveaway ID to pick an older one."
+        live = self.db.with_status(guild.id, *statuses)
+        candidates = [g for g in live if g["channel_id"] == interaction.channel_id] or live
+        if not candidates:
+            return None, "❌ There's no giveaway running here. Pass a giveaway ID to pick an older one."
+        if exact and len(candidates) > 1:
+            listed = "\n".join(f"• `ID {g['id']}` {clip(g['title'], 60)} · {STATUS_LABEL.get(g['status'], g['status'])}"
+                               for g in candidates[:10])
+            return None, f"❓ More than one giveaway could be meant. Pick one with the `giveaway` option:\n{listed}"
+        return candidates[0], None
 
     # ===== Mod controls =====
 
     @giveaway.command(name="draw", description="Mods: end a giveaway now and draw the winners")
     @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest here)")
+    @app_commands.autocomplete(giveaway=giveaway_autocomplete)
     async def giveaway_draw(self, interaction: discord.Interaction,
                             giveaway: app_commands.Range[int, 1] | None = None):
         if not await self.require_mod(interaction):
             return
-        g, error = self.find_giveaway(interaction, giveaway)
+        g, error = self.find_giveaway(interaction, giveaway, exact=True)
         if g is None:
             await interaction.response.send_message(error, ephemeral=True)
             return
@@ -1489,23 +1528,18 @@ class Giveaways(commands.Cog):
     @giveaway.command(name="reroll", description="Mods: redraw all winners, or replace one winner")
     @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest ended one here)",
                            winner="Replace only this winner (e.g. they didn't claim the prize)")
+    @app_commands.autocomplete(giveaway=giveaway_autocomplete)
     async def giveaway_reroll(self, interaction: discord.Interaction,
                               giveaway: app_commands.Range[int, 1] | None = None,
                               winner: discord.User | None = None):
         if not await self.require_mod(interaction):
             return
-        if giveaway is None:
-            ended = [g for g in self.db.with_status(interaction.guild.id, "ended")
-                     if g["channel_id"] == interaction.channel_id] or self.db.with_status(interaction.guild.id, "ended")
-            if not ended:
-                await interaction.response.send_message("❌ No ended giveaway to reroll.", ephemeral=True)
-                return
-            g = ended[0]
-        else:
-            g = self.target_giveaway(interaction.guild.id, giveaway)
-            if g is None:
-                await interaction.response.send_message(f"❌ No giveaway with ID {giveaway} in this server.", ephemeral=True)
-                return
+        g, error = self.find_giveaway(interaction, giveaway, statuses=("ended",), exact=True)
+        if g is None:
+            await interaction.response.send_message(
+                "❌ No ended giveaway to reroll." if error and error.startswith("❌ There's no") else error,
+                ephemeral=True)
+            return
         await interaction.response.defer(ephemeral=True, thinking=True)
         winners, error = await self.draw(g["id"], reroll=True, replace=winner.id if winner else None)
         if error:
@@ -1517,11 +1551,12 @@ class Giveaways(commands.Cog):
 
     @giveaway.command(name="cancel", description="Mods: cancel a running or scheduled giveaway")
     @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest here)")
+    @app_commands.autocomplete(giveaway=giveaway_autocomplete)
     async def giveaway_cancel(self, interaction: discord.Interaction,
                               giveaway: app_commands.Range[int, 1] | None = None):
         if not await self.require_mod(interaction):
             return
-        g, error = self.find_giveaway(interaction, giveaway)
+        g, error = self.find_giveaway(interaction, giveaway, statuses=("running", "scheduled"), exact=True)
         if g is None:
             await interaction.response.send_message(error, ephemeral=True)
             return
@@ -1531,9 +1566,16 @@ class Giveaways(commands.Cog):
         # Acknowledge first: if this interaction is already dead (e.g. another bot process
         # answered it), stop here instead of changing state nobody gets told about.
         await interaction.response.defer(ephemeral=True, thinking=True)
-        self.db.set_giveaway(g["id"], status="cancelled", ended_at=now_ts())
+        # Wait for a draw that may be running right now, so it can't post winners after this
+        async with self.draw_lock:
+            g = self.db.giveaway(g["id"])
+            if g["status"] not in ("running", "scheduled"):
+                await interaction.followup.send(f"Giveaway **ID {g['id']}** already ended.", ephemeral=True)
+                return
+            self.db.set_giveaway(g["id"], status="cancelled", ended_at=now_ts())
         await self.refresh_card(g["id"])
-        await interaction.followup.send(f"⛔ Giveaway **ID {g['id']}** cancelled.", ephemeral=True)
+        await interaction.followup.send(f"⛔ Giveaway **ID {g['id']}** **{clip(g['title'], 80)}** cancelled.",
+                                        ephemeral=True)
 
     @giveaway.command(name="list", description="Show this server's giveaways")
     @app_commands.describe(limit="How many to show (default 10)")
@@ -1558,6 +1600,7 @@ class Giveaways(commands.Cog):
 
     @giveaway.command(name="entries", description="Show who's in a giveaway")
     @app_commands.describe(giveaway="Giveaway ID (optional, defaults to the newest here)")
+    @app_commands.autocomplete(giveaway=giveaway_autocomplete)
     async def giveaway_entries(self, interaction: discord.Interaction,
                                giveaway: app_commands.Range[int, 1] | None = None):
         g, error = self.find_giveaway(interaction, giveaway)
@@ -1588,11 +1631,18 @@ class Giveaways(commands.Cog):
             previous = load_json(g.get("winner_ids"), [])
             if replace is not None and replace not in previous:
                 return [], "That member isn't one of this giveaway's winners."
+            if not reroll and await self.card_deleted(g):
+                self.db.set_giveaway(giveaway_id, status="cancelled", ended_at=now_ts())
+                log.info("Giveaway #%s: card was deleted, cancelled instead of drawing", giveaway_id)
+                return [], "Its giveaway card was deleted, so it was cancelled instead of drawn."
 
             entries = self.db.entries(giveaway_id)
             if reroll:
                 entries = [(uid, w) for uid, w in entries if uid not in previous]
             pool = await self.filter_eligible(g, s, entries) if entries else []
+            # Checking members can take a while; make sure nothing changed meanwhile
+            if self.db.giveaway(giveaway_id)["status"] != g["status"]:
+                return [], "That giveaway changed while drawing (cancelled?). Nothing was drawn."
             if not pool:
                 if not reroll:
                     self.db.set_giveaway(giveaway_id, status="ended", ended_at=now_ts(), winner_ids="[]")
@@ -1723,6 +1773,27 @@ class Giveaways(commands.Cog):
             except discord.HTTPException:
                 log.warning("Giveaway #%s: couldn't give %s to %s", g["id"], role.name, uid)
 
+    async def card_deleted(self, g: dict) -> bool:
+        """True only if the card message is definitely gone (deleted, or its channel deleted)."""
+        if not g.get("message_id") or not g.get("channel_id"):
+            return False  # no card, or an old giveaway saved without its channel: can't tell
+        channel = await self.channel_by_id(g["channel_id"])
+        if channel is None:
+            return True
+        try:
+            await channel.fetch_message(g["message_id"])
+        except discord.NotFound:
+            return True
+        except discord.HTTPException:
+            return False  # e.g. no Read Message History: can't tell, so assume it's there
+        return False
+
+    def cancel_deleted(self, g: dict | None):
+        """A running giveaway's card was deleted: nobody can enter anymore, so cancel it."""
+        if g and g["status"] == "running":
+            self.db.set_giveaway(g["id"], status="cancelled", ended_at=now_ts())
+            log.info("Giveaway #%s: card deleted, giveaway cancelled", g["id"])
+
     async def refresh_card(self, giveaway_id: int):
         """Update the giveaway message in place. The Enter button goes away once it's over."""
         g = self.db.giveaway(giveaway_id)
@@ -1735,8 +1806,19 @@ class Giveaways(commands.Cog):
         try:
             await channel.get_partial_message(g["message_id"]).edit(
                 embed=giveaway_embed(g, self.db.entry_count(giveaway_id), self.bot.get_guild(g["guild_id"])), view=view)
+        except discord.NotFound:
+            self.cancel_deleted(g)
         except discord.HTTPException:
             pass
+
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
+        self.cancel_deleted(self.db.by_message(payload.message_id))
+
+    @commands.Cog.listener()
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent):
+        for message_id in payload.message_ids:
+            self.cancel_deleted(self.db.by_message(message_id))
 
     # ===== Ticker =====
 
@@ -1860,7 +1942,7 @@ class Giveaways(commands.Cog):
     @preset_group.command(name="save", description="Save an existing giveaway's settings as a preset")
     @app_commands.describe(name="Preset name", giveaway="Giveaway ID (default: the newest here)",
                            overwrite="Replace a preset with the same name")
-    @app_commands.autocomplete(name=preset_autocomplete)
+    @app_commands.autocomplete(name=preset_autocomplete, giveaway=giveaway_autocomplete)
     async def preset_save(self, interaction: discord.Interaction,
                           name: app_commands.Range[str, 1, MAX_PRESET_NAME],
                           giveaway: app_commands.Range[int, 1] | None = None, overwrite: bool = False):
