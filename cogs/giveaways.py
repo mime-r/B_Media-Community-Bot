@@ -87,16 +87,16 @@ def load_json(text, default):
 
 
 def make_captcha() -> tuple[str, int]:
-    """A math question and its answer. Small numbers only, so it stays fair."""
+    """A math question and its answer. Single-digit numbers only (1-9)."""
     op = random.choice(CAPTCHA_OPS)
     if op == "+":
-        a, b = random.randint(2, 40), random.randint(2, 40)
+        a, b = random.randint(1, 9), random.randint(1, 9)
         answer = a + b
     elif op == "-":
-        a, b = random.randint(10, 60), random.randint(2, 9)
+        a, b = sorted((random.randint(1, 9), random.randint(1, 9)), reverse=True)
         answer = a - b
     else:
-        a, b = random.randint(2, 12), random.randint(2, 12)
+        a, b = random.randint(2, 9), random.randint(2, 9)
         answer = a * b
     return f"{a} {op} {b} = ?", answer
 
